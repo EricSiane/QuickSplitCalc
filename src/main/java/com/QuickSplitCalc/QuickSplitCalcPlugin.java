@@ -6,6 +6,7 @@ import net.runelite.api.ItemID;
 import net.runelite.api.MenuAction;
 import net.runelite.api.VarClientInt;
 import net.runelite.api.VarClientStr;
+import net.runelite.api.events.CommandExecuted;
 import net.runelite.api.events.MenuEntryAdded;
 import net.runelite.api.events.VarClientIntChanged;
 import net.runelite.api.events.ChatMessage;
@@ -25,12 +26,20 @@ import net.runelite.client.chat.ChatColorType;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.api.ChatMessageType;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.chatbox.ChatboxPanelManager;
 import net.runelite.client.callback.ClientThread;
+import com.google.gson.Gson;
+import com.google.gson.JsonSyntaxException;
 import com.google.inject.Provides;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.inject.Inject;
+import java.awt.Toolkit;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.UnsupportedFlavorException;
+import java.io.IOException;
 import java.text.NumberFormat;
 import java.util.Locale;
 import com.QuickSplitCalc.QuickSplitCalcConfig.RoundingPlace;
@@ -58,6 +67,12 @@ public class QuickSplitCalcPlugin extends Plugin {
     @Inject
     private ClientThread clientThread;
 
+    @Inject
+    private ItemManager itemManager;
+
+    @Inject
+    private Gson gson;
+
     private int lastSplitAmount = 0;
     private int numberOfPeople = 0;
     private int totalTrades = 0;
@@ -66,10 +81,25 @@ public class QuickSplitCalcPlugin extends Plugin {
 
     private static final int MOUSE_OFF_TEXT_COLOR = 0x00008B;
     private static final int MOUSE_OVER_TEXT_COLOR = 0x00FFFF;
+    private static final double GE_TAX_RATE = 0.02;
+    private static final long GE_TAX_CAP = 5_000_000;
+    private static final String SPLIT_EXPORT_COMMAND = "splitexport";
+    private static final String SPLIT_IMPORT_COMMAND = "splitimport";
 
     @Provides
     QuickSplitCalcConfig provideConfig(ConfigManager configManager) {
         return configManager.getConfig(QuickSplitCalcConfig.class);
+    }
+
+    @Subscribe
+    public void onCommandExecuted(CommandExecuted event) {
+        // "::" commands are intercepted by the client before being sent anywhere,
+        // so these never reach chat or leave the local client.
+        if (event.getCommand().equalsIgnoreCase(SPLIT_EXPORT_COMMAND)) {
+            exportSplit();
+        } else if (event.getCommand().equalsIgnoreCase(SPLIT_IMPORT_COMMAND)) {
+            importSplit();
+        }
     }
 
     @Subscribe
@@ -83,39 +113,44 @@ public class QuickSplitCalcPlugin extends Plugin {
             return;
         }
 
-        if (event.getItemId() == ItemID.COINS_995) {
-            for (net.runelite.api.MenuEntry entry : client.getMenuEntries()) {
-                if (entry.getOption().equals("Split")) {
-                    return;
-                }
+        int itemId = event.getItemId();
+        boolean isCoinLike = itemId == ItemID.COINS_995 || itemId == ItemID.PLATINUM_TOKEN;
+
+        if (!isCoinLike && !config.enableItemSplit()) {
+            return;
+        }
+
+        for (net.runelite.api.MenuEntry entry : client.getMenuEntries()) {
+            if (entry.getOption().equals("Split")) {
+                return;
             }
+        }
 
-            net.runelite.api.Menu subMenu = client.createMenuEntry(-1)
-                    .setOption("Split")
-                    .setTarget(event.getTarget())
-                    .setType(MenuAction.RUNELITE)
-                    .setParam0(event.getActionParam0())
-                    .setParam1(event.getActionParam1())
-                    .createSubMenu();
+        net.runelite.api.Menu subMenu = client.createMenuEntry(-1)
+                .setOption("Split")
+                .setTarget(event.getTarget())
+                .setType(MenuAction.RUNELITE)
+                .setParam0(event.getActionParam0())
+                .setParam1(event.getActionParam1())
+                .createSubMenu();
 
-            createQuickSplitEntry(subMenu, 2, event);
-            createQuickSplitEntry(subMenu, 3, event);
-            createQuickSplitEntry(subMenu, 4, event);
-            createQuickSplitEntry(subMenu, 5, event);
+        createQuickSplitEntry(subMenu, 2, event, itemId);
+        createQuickSplitEntry(subMenu, 3, event, itemId);
+        createQuickSplitEntry(subMenu, 4, event, itemId);
+        createQuickSplitEntry(subMenu, 5, event, itemId);
 
+        subMenu.createMenuEntry(0)
+                .setOption("X")
+                .setTarget("Players")
+                .setType(MenuAction.RUNELITE)
+                .onClick(menuEntry -> handleCustomSplit(menuEntry, event.getActionParam0(), itemId));
+
+        if (isCoinLike && config.enableSplitHelper() && lastSplitAmount > 0 && tradesRemaining > 0) {
             subMenu.createMenuEntry(0)
-                    .setOption("X")
-                    .setTarget("Players")
+                    .setOption("<col=ff0000>Clear Split</col>")
+                    .setTarget("")
                     .setType(MenuAction.RUNELITE)
-                    .onClick(menuEntry -> handleCustomSplit(menuEntry, event.getActionParam0()));
-
-            if (config.enableSplitHelper() && lastSplitAmount > 0 && tradesRemaining > 0) {
-                subMenu.createMenuEntry(0)
-                        .setOption("<col=ff0000>Clear Split</col>")
-                        .setTarget("")
-                        .setType(MenuAction.RUNELITE)
-                        .onClick(menuEntry -> clearSplit());
-            }
+                    .onClick(menuEntry -> clearSplit());
         }
     }
 
@@ -180,15 +215,15 @@ public class QuickSplitCalcPlugin extends Plugin {
         }
     }
 
-    private void createQuickSplitEntry(net.runelite.api.Menu parentMenu, int numPeople, MenuEntryAdded event) {
+    private void createQuickSplitEntry(net.runelite.api.Menu parentMenu, int numPeople, MenuEntryAdded event, int itemId) {
         parentMenu.createMenuEntry(0)
                 .setOption(String.valueOf(numPeople))
                 .setTarget("Players")
                 .setType(MenuAction.RUNELITE)
-                .onClick(menuEntry -> performSplit(event.getActionParam0(), numPeople));
+                .onClick(menuEntry -> performSplit(event.getActionParam0(), numPeople, itemId));
     }
 
-    private String formatSplitAmount(int splitAmount, int roundingValue) {
+    private String formatSplitAmount(long splitAmount, int roundingValue) {
         double millions = splitAmount / 1_000_000.0;
         int decimals;
         if (roundingValue == 100_000) {
@@ -201,7 +236,7 @@ public class QuickSplitCalcPlugin extends Plugin {
         return String.format("%." + decimals + "fM", millions);
     }
 
-    private String formatNumber(int number, NumberFormat formatter, boolean isSplitAmount, int roundingValue) {
+    private String formatNumber(long number, NumberFormat formatter, boolean isSplitAmount, int roundingValue) {
         if (!config.roundedSplits() || !isSplitAmount) {
             return formatter.format(number);
         }
@@ -211,12 +246,29 @@ public class QuickSplitCalcPlugin extends Plugin {
         return formatter.format(number);
     }
 
-    private void performSplit(int inventorySlot, int numPeople) {
-        int stackSize = client.getItemContainer(InventoryID.INVENTORY).getItem(inventorySlot).getQuantity();
+    private void performSplit(int inventorySlot, int numPeople, int itemId) {
+        int quantity = client.getItemContainer(InventoryID.INVENTORY).getItem(inventorySlot).getQuantity();
         NumberFormat formatter = NumberFormat.getInstance(Locale.US);
 
-        int splitAmount = stackSize / numPeople;
-        int remainder = stackSize % numPeople;
+        boolean isCoins = itemId == ItemID.COINS_995;
+        boolean isCoinLike = isCoins || itemId == ItemID.PLATINUM_TOKEN;
+        long stackSize;
+        String unitSuffix = isCoins ? "coins" : (isCoinLike ? "platinum tokens" : "gp");
+        String itemName = null;
+        if (isCoinLike) {
+            stackSize = quantity;
+        } else {
+            long unitPrice = itemManager.getItemPrice(itemId);
+            long itemValue = unitPrice * quantity;
+            if (config.enableGeTax()) {
+                itemValue -= Math.min(Math.round(itemValue * GE_TAX_RATE), GE_TAX_CAP);
+            }
+            stackSize = itemValue;
+            itemName = itemManager.getItemComposition(itemId).getName();
+        }
+
+        long splitAmount = stackSize / numPeople;
+        long remainder = stackSize % numPeople;
 
         int roundingValue = 1_000;
         if (config.roundedSplits()) {
@@ -238,11 +290,21 @@ public class QuickSplitCalcPlugin extends Plugin {
 
         String splitDisplay = formatNumber(splitAmount, formatter, true, roundingValue);
 
-        String message = new ChatMessageBuilder()
-                .append(ChatColorType.HIGHLIGHT)
+        ChatMessageBuilder messageBuilder = new ChatMessageBuilder();
+        if (!isCoinLike) {
+            messageBuilder.append(ChatColorType.NORMAL)
+                    .append(itemName)
+                    .append(config.enableGeTax() ? " value after 2% GE tax (" : " value (");
+        }
+        messageBuilder.append(ChatColorType.HIGHLIGHT)
                 .append(formatter.format(stackSize))
                 .append(ChatColorType.NORMAL)
-                .append(" coins split between ")
+                .append(" ")
+                .append(unitSuffix);
+        if (!isCoinLike) {
+            messageBuilder.append(")");
+        }
+        messageBuilder.append(" split between ")
                 .append(ChatColorType.HIGHLIGHT)
                 .append(String.valueOf(numPeople))
                 .append(ChatColorType.NORMAL)
@@ -250,8 +312,9 @@ public class QuickSplitCalcPlugin extends Plugin {
                 .append(ChatColorType.HIGHLIGHT)
                 .append(splitDisplay)
                 .append(ChatColorType.NORMAL)
-                .append(" coins each")
-                .build();
+                .append(" " + unitSuffix + " each");
+
+        String message = messageBuilder.build();
 
         chatMessageManager.queue(QueuedMessage.builder()
                 .type(ChatMessageType.CONSOLE)
@@ -263,7 +326,7 @@ public class QuickSplitCalcPlugin extends Plugin {
                     .append(ChatColorType.NORMAL)
                     .append("Remainder: ")
                     .append(ChatColorType.HIGHLIGHT)
-                    .append(formatter.format(remainder) + " coins")
+                    .append(formatter.format(remainder) + " " + unitSuffix)
                     .build();
 
             chatMessageManager.queue(QueuedMessage.builder()
@@ -273,7 +336,7 @@ public class QuickSplitCalcPlugin extends Plugin {
         }
 
         if (config.enableSplitHelper()) {
-            lastSplitAmount = splitAmount;
+            lastSplitAmount = (int) splitAmount;
             numberOfPeople = numPeople;
             totalTrades = numPeople - 1;
             tradesRemaining = totalTrades;
@@ -297,9 +360,7 @@ public class QuickSplitCalcPlugin extends Plugin {
         }
     }
 
-    private void handleCustomSplit(net.runelite.api.MenuEntry menuEntry, int inventorySlot) {
-        int stackSize = client.getItemContainer(InventoryID.INVENTORY).getItem(inventorySlot).getQuantity();
-
+    private void handleCustomSplit(net.runelite.api.MenuEntry menuEntry, int inventorySlot, int itemId) {
         clientThread.invokeLater(() -> {
             chatboxPanelManager.openTextInput("How many people to split between? ")
                     .onDone((input) -> {
@@ -311,7 +372,7 @@ public class QuickSplitCalcPlugin extends Plugin {
                             try {
                                 int numPeople = Integer.parseInt(input);
                                 if (numPeople > 0) {
-                                    performSplit(inventorySlot, numPeople);
+                                    performSplit(inventorySlot, numPeople, itemId);
                                 }
                             } catch (NumberFormatException e) {
                             }
@@ -450,6 +511,92 @@ public class QuickSplitCalcPlugin extends Plugin {
             log.debug("Filled trade amount: {}", amount);
         } else {
             log.warn("Could not fill trade amount - chatbox input widget is null");
+        }
+    }
+
+    private void exportSplit() {
+        if (lastSplitAmount <= 0 || tradesRemaining <= 0) {
+            sendConsoleMessage("You have no active split to export.");
+            return;
+        }
+
+        SplitData data = new SplitData(lastSplitAmount, numberOfPeople, totalTrades, tradesRemaining);
+        String json = gson.toJson(data);
+
+        Toolkit.getDefaultToolkit()
+                .getSystemClipboard()
+                .setContents(new StringSelection(json), null);
+
+        sendConsoleMessage("Split copied to clipboard (" + String.format("%,d", lastSplitAmount)
+                + " gp, " + tradesRemaining + "/" + totalTrades + " trades remaining).");
+    }
+
+    private void importSplit() {
+        if (!config.enableSplitHelper()) {
+            sendConsoleMessage("Enable the Split Helper setting to import a split.");
+            return;
+        }
+
+        String clipboardText;
+        try {
+            clipboardText = (String) Toolkit.getDefaultToolkit()
+                    .getSystemClipboard()
+                    .getData(DataFlavor.stringFlavor);
+        } catch (IOException | UnsupportedFlavorException e) {
+            sendConsoleMessage("Unable to read system clipboard.");
+            log.warn("Error reading clipboard", e);
+            return;
+        }
+
+        if (clipboardText == null || clipboardText.trim().isEmpty()) {
+            sendConsoleMessage("Clipboard does not contain a split to import.");
+            return;
+        }
+
+        SplitData data;
+        try {
+            data = gson.fromJson(clipboardText, SplitData.class);
+        } catch (JsonSyntaxException e) {
+            data = null;
+        }
+
+        if (data == null || data.lastSplitAmount <= 0 || data.numberOfPeople <= 0
+                || data.totalTrades <= 0 || data.tradesRemaining <= 0
+                || data.tradesRemaining > data.totalTrades) {
+            sendConsoleMessage("Clipboard does not contain a valid split to import.");
+            return;
+        }
+
+        lastSplitAmount = data.lastSplitAmount;
+        numberOfPeople = data.numberOfPeople;
+        totalTrades = data.totalTrades;
+        tradesRemaining = data.tradesRemaining;
+
+        log.debug("Split imported - Amount: {}, People: {}, Total trades: {}, Trades remaining: {}",
+                lastSplitAmount, numberOfPeople, totalTrades, tradesRemaining);
+
+        sendConsoleMessage("Split imported (" + String.format("%,d", lastSplitAmount)
+                + " gp, " + tradesRemaining + "/" + totalTrades + " trades remaining).");
+    }
+
+    private void sendConsoleMessage(String message) {
+        chatMessageManager.queue(QueuedMessage.builder()
+                .type(ChatMessageType.CONSOLE)
+                .runeLiteFormattedMessage(message)
+                .build());
+    }
+
+    private static class SplitData {
+        private final int lastSplitAmount;
+        private final int numberOfPeople;
+        private final int totalTrades;
+        private final int tradesRemaining;
+
+        private SplitData(int lastSplitAmount, int numberOfPeople, int totalTrades, int tradesRemaining) {
+            this.lastSplitAmount = lastSplitAmount;
+            this.numberOfPeople = numberOfPeople;
+            this.totalTrades = totalTrades;
+            this.tradesRemaining = tradesRemaining;
         }
     }
 }

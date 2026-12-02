@@ -15,15 +15,21 @@ A simple little plugin that adds a Split Option to your stack of coins and will 
 
 
 # Change Log
-## V1.0.0 - Initial Release
-- Added Split Option to coin stack right-click menu
-- Added Team Size input field
-- Added Rounding Mode toggle
+## v1.2.0 - Update - New Features
+- Reorganized the Plugin config menu
+- Made it so Plat Tokens can be split like coins.
+- Added Item Splitting: Adds 2 config checks Enable Item Split and Deduct GE Tax(2%). This adds the split option to any item and will calculate based on current GE price and if Deduct Tax is also checked will take that into account when splitting(Caps at 5m)
+- Added 2 chat commands `::splitexport` & `::splitimport`. This allows for quickly transferring split information between clients
+
+## v1.1.1 - Bug Fixes
+- Fixed a bug where Split Helper would show in menus outside of trade windows
+- Changed behavior of Split Helper to only update trade counter on successful trades
 
 ## v1.1.0 - Update - Stuff that Should have been in 1.0
 - Updated Rounding Mode feature to round split amounts to the 100, 10, or 1 thousands place in Config Menu
 - Added Split Helper and its Option to disable in the config menu
 
-## v1.1.1 - Bug Fixes
-- Fixed a bug where Split Helper would show in menus outside of trade windows
-- Changed behavior of Split Helper to only update trade counter on successful trades
+## V1.0.0 - Initial Release
+- Added Split Option to coin stack right-click menu
+- Added Team Size input field
+- Added Rounding Mode toggle
