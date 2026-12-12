@@ -91,6 +91,11 @@ public class QuickSplitCalcPlugin extends Plugin {
         return configManager.getConfig(QuickSplitCalcConfig.class);
     }
 
+    @Override
+    protected void shutDown() {
+        removeSplitTextWidget();
+    }
+
     @Subscribe
     public void onCommandExecuted(CommandExecuted event) {
         // "::" commands are intercepted by the client before being sent anywhere,
@@ -284,8 +289,10 @@ public class QuickSplitCalcPlugin extends Plugin {
                     roundingValue = 1_000;
                     break;
             }
-            splitAmount = (splitAmount / roundingValue) * roundingValue;
-            remainder = stackSize - (splitAmount * numPeople);
+            if (splitAmount >= roundingValue) {
+                splitAmount = (splitAmount / roundingValue) * roundingValue;
+                remainder = stackSize - (splitAmount * numPeople);
+            }
         }
 
         String splitDisplay = formatNumber(splitAmount, formatter, true, roundingValue);
