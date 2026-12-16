@@ -15,6 +15,12 @@ A simple little plugin that adds a Split Option to your stack of coins and will 
 
 
 # Change Log
+## v1.2.4 - Bug Fixes and more
+- Fixed an oversight if split amount was lower than the rounding place would result in 0
+- Fixed tax calculations on a stack of items.
+- Removed the split option from untradeable items
+- Technical changes - Moved to gamevals
+
 ## v1.2.0 - Update - New Features
 - Reorganized the Plugin config menu
 - Made it so Plat Tokens can be split like coins.
