@@ -1,6 +1,10 @@
 package com.QuickSplitCalc;
 
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
@@ -41,7 +45,6 @@ import java.awt.datatransfer.UnsupportedFlavorException;
 import java.io.IOException;
 import java.text.NumberFormat;
 import java.util.Locale;
-import com.QuickSplitCalc.QuickSplitCalcConfig.RoundingPlace;
 
 @Slf4j
 @PluginDescriptor(
@@ -92,7 +95,17 @@ public class QuickSplitCalcPlugin extends Plugin {
 
     @Override
     protected void shutDown() {
-        removeSplitTextWidget();
+        clientThread.invoke(this::removeSplitTextWidget);
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event) {
+        if (event.getGameState() == GameState.LOGIN_SCREEN) {
+            lastSplitAmount = 0;
+            numberOfPeople = 0;
+            totalTrades = 0;
+            tradesRemaining = 0;
+        }
     }
 
     @Subscribe
@@ -244,7 +257,7 @@ public class QuickSplitCalcPlugin extends Plugin {
         } else {
             decimals = 3;
         }
-        return String.format("%." + decimals + "fM", millions);
+        return String.format(Locale.US, "%." + decimals + "fM", millions);
     }
 
     private String formatNumber(long number, NumberFormat formatter, boolean isSplitAmount, int roundingValue) {
@@ -258,7 +271,13 @@ public class QuickSplitCalcPlugin extends Plugin {
     }
 
     private void performSplit(int inventorySlot, int numPeople, int itemId) {
-        int quantity = client.getItemContainer(InventoryID.INV).getItem(inventorySlot).getQuantity();
+        ItemContainer inventory = client.getItemContainer(InventoryID.INV);
+        Item slotItem = inventory == null ? null : inventory.getItem(inventorySlot);
+        if (slotItem == null || slotItem.getId() != itemId) {
+            sendConsoleMessage("The item to split is no longer in that inventory slot.");
+            return;
+        }
+        int quantity = slotItem.getQuantity();
         NumberFormat formatter = NumberFormat.getInstance(Locale.US);
 
         boolean isCoins = itemId == ItemID.COINS;
@@ -270,11 +289,10 @@ public class QuickSplitCalcPlugin extends Plugin {
             stackSize = quantity;
         } else {
             long unitPrice = itemManager.getItemPrice(itemId);
-            long itemValue = unitPrice * quantity;
             if (config.enableGeTax()) {
-                itemValue -= Math.min(Math.round(itemValue * GE_TAX_RATE), GE_TAX_CAP);
+                unitPrice -= Math.min((long) (unitPrice * GE_TAX_RATE), GE_TAX_CAP);
             }
-            stackSize = itemValue;
+            stackSize = unitPrice * quantity;
             itemName = itemManager.getItemComposition(itemId).getName();
         }
 
@@ -348,7 +366,8 @@ public class QuickSplitCalcPlugin extends Plugin {
                     .build());
         }
 
-        if (config.enableSplitHelper()) {
+        // a trade box cannot hold more than an int, so skip the helper for bigger splits
+        if (config.enableSplitHelper() && splitAmount <= Integer.MAX_VALUE) {
             lastSplitAmount = (int) splitAmount;
             numberOfPeople = numPeople;
             totalTrades = numPeople - 1;
@@ -384,7 +403,7 @@ public class QuickSplitCalcPlugin extends Plugin {
 
                             try {
                                 int numPeople = Integer.parseInt(input);
-                                if (numPeople > 0) {
+                                if (numPeople > 1) {
                                     performSplit(inventorySlot, numPeople, itemId);
                                 }
                             } catch (NumberFormatException e) {
