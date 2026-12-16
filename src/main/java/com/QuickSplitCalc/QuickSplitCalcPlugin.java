@@ -1,16 +1,15 @@
 package com.QuickSplitCalc;
 
 import net.runelite.api.Client;
-import net.runelite.api.InventoryID;
-import net.runelite.api.ItemID;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.MenuAction;
-import net.runelite.api.VarClientInt;
-import net.runelite.api.VarClientStr;
+import net.runelite.api.gameval.VarClientID;
 import net.runelite.api.events.CommandExecuted;
 import net.runelite.api.events.MenuEntryAdded;
 import net.runelite.api.events.VarClientIntChanged;
 import net.runelite.api.events.ChatMessage;
-import net.runelite.api.widgets.ComponentID;
 import net.runelite.api.widgets.JavaScriptCallback;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetPositionMode;
@@ -114,14 +113,21 @@ public class QuickSplitCalcPlugin extends Plugin {
             return;
         }
 
-        if (event.getActionParam1() != 9764864) {
+        if (event.getActionParam1() != InterfaceID.Inventory.ITEMS) {
             return;
         }
 
         int itemId = event.getItemId();
-        boolean isCoinLike = itemId == ItemID.COINS_995 || itemId == ItemID.PLATINUM_TOKEN;
+        boolean isCoinLike = itemId == ItemID.COINS || itemId == ItemID.PLATINUM;
 
         if (!isCoinLike && !config.enableItemSplit()) {
+            return;
+        }
+
+        // getItemPrice resolves charged items to their tradeable uncharged form, so price > 0 lets them through
+        if (!isCoinLike
+                && !itemManager.getItemComposition(itemManager.canonicalize(itemId)).isTradeable()
+                && itemManager.getItemPrice(itemId) <= 0) {
             return;
         }
 
@@ -188,15 +194,15 @@ public class QuickSplitCalcPlugin extends Plugin {
 
     @Subscribe
     public void onVarClientIntChanged(VarClientIntChanged event) {
-        if (event.getIndex() == VarClientInt.INPUT_TYPE) {
-            int inputType = client.getVarcIntValue(VarClientInt.INPUT_TYPE);
+        if (event.getIndex() == VarClientID.MESLAYERMODE) {
+            int inputType = client.getVarcIntValue(VarClientID.MESLAYERMODE);
 
-            log.debug("VarClientInt INPUT_TYPE changed to: {}", inputType);
+            log.debug("VarClientID.MESLAYERMODE changed to: {}", inputType);
             log.debug("Current state - lastSplitAmount: {}, tradesRemaining: {}", lastSplitAmount, tradesRemaining);
 
             if (inputType == 7) {
                 clientThread.invokeLater(() -> {
-                    Widget chatboxTitle = client.getWidget(ComponentID.CHATBOX_TITLE);
+                    Widget chatboxTitle = client.getWidget(InterfaceID.Chatbox.MES_TEXT);
                     if (chatboxTitle != null) {
                         String titleText = chatboxTitle.getText();
                         log.debug("Chatbox title: '{}'", titleText);
@@ -252,11 +258,11 @@ public class QuickSplitCalcPlugin extends Plugin {
     }
 
     private void performSplit(int inventorySlot, int numPeople, int itemId) {
-        int quantity = client.getItemContainer(InventoryID.INVENTORY).getItem(inventorySlot).getQuantity();
+        int quantity = client.getItemContainer(InventoryID.INV).getItem(inventorySlot).getQuantity();
         NumberFormat formatter = NumberFormat.getInstance(Locale.US);
 
-        boolean isCoins = itemId == ItemID.COINS_995;
-        boolean isCoinLike = isCoins || itemId == ItemID.PLATINUM_TOKEN;
+        boolean isCoins = itemId == ItemID.COINS;
+        boolean isCoinLike = isCoins || itemId == ItemID.PLATINUM;
         long stackSize;
         String unitSuffix = isCoins ? "coins" : (isCoinLike ? "platinum tokens" : "gp");
         String itemName = null;
@@ -423,14 +429,14 @@ public class QuickSplitCalcPlugin extends Plugin {
     }
 
     private void createSplitTextWidget() {
-        // Only show the split helper if the trade window is open (widget 335)
-        Widget tradeWindow = client.getWidget(335, 0);
+        // Only show the split helper if the trade window is open (Trademain)
+        Widget tradeWindow = client.getWidget(InterfaceID.Trademain.WHOLESCREEN);
         if (tradeWindow == null || tradeWindow.isHidden()) {
             log.debug("Trade window not open, not creating split widget");
             return;
         }
 
-        Widget chatboxContainer = client.getWidget(ComponentID.CHATBOX_CONTAINER);
+        Widget chatboxContainer = client.getWidget(InterfaceID.Chatbox.MES_LAYER);
         if (chatboxContainer == null) {
             log.warn("Chatbox container is null, cannot create widget");
             return;
@@ -474,13 +480,13 @@ public class QuickSplitCalcPlugin extends Plugin {
                 splitTextWidget.setTextColor(MOUSE_OFF_TEXT_COLOR)
         );
 
-        Widget chatboxTitle = client.getWidget(ComponentID.CHATBOX_TITLE);
+        Widget chatboxTitle = client.getWidget(InterfaceID.Chatbox.MES_TEXT);
         if (chatboxTitle != null) {
             chatboxTitle.setOriginalY(chatboxTitle.getOriginalY() + 12);
             chatboxTitle.revalidate();
         }
 
-        Widget chatboxInput = client.getWidget(ComponentID.CHATBOX_FULL_INPUT);
+        Widget chatboxInput = client.getWidget(InterfaceID.Chatbox.MES_TEXT2);
         if (chatboxInput != null) {
             chatboxInput.setOriginalY(chatboxInput.getOriginalY() + 12);
             chatboxInput.revalidate();
@@ -494,13 +500,13 @@ public class QuickSplitCalcPlugin extends Plugin {
             log.debug("Removing split text widget");
             splitTextWidget.setHidden(true);
 
-            Widget chatboxTitle = client.getWidget(ComponentID.CHATBOX_TITLE);
+            Widget chatboxTitle = client.getWidget(InterfaceID.Chatbox.MES_TEXT);
             if (chatboxTitle != null) {
                 chatboxTitle.setOriginalY(chatboxTitle.getOriginalY() - 12);
                 chatboxTitle.revalidate();
             }
 
-            Widget chatboxInput = client.getWidget(ComponentID.CHATBOX_FULL_INPUT);
+            Widget chatboxInput = client.getWidget(InterfaceID.Chatbox.MES_TEXT2);
             if (chatboxInput != null) {
                 chatboxInput.setOriginalY(chatboxInput.getOriginalY() - 12);
                 chatboxInput.revalidate();
@@ -511,10 +517,10 @@ public class QuickSplitCalcPlugin extends Plugin {
     }
 
     private void fillTradeAmount(int amount) {
-        Widget chatboxInputWidget = client.getWidget(ComponentID.CHATBOX_FULL_INPUT);
+        Widget chatboxInputWidget = client.getWidget(InterfaceID.Chatbox.MES_TEXT2);
         if (chatboxInputWidget != null) {
             chatboxInputWidget.setText(String.valueOf(amount) + "*");
-            client.setVarcStrValue(VarClientStr.INPUT_TEXT, String.valueOf(amount));
+            client.setVarcStrValue(VarClientID.MESLAYERINPUT, String.valueOf(amount));
             log.debug("Filled trade amount: {}", amount);
         } else {
             log.warn("Could not fill trade amount - chatbox input widget is null");
